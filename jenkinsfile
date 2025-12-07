@@ -1,0 +1,63 @@
+pipeline {
+    agent any
+
+    environment {
+        DOCKERHUB_CREDENTIALS = credentials('dockerhub-creds-id') // set ID in Jenkins
+        DOCKER_IMAGE = "<your-dockerhub-username>/my-devops-app"
+        APP_SERVER_USER = "ubuntu"
+        APP_SERVER_HOST = "<APP_PUBLIC_IP>"
+        APP_SERVER_KEY = credentials('app-ec2-ssh-key-id')
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                git branch: 'main',
+                    url: 'https://github.com/<your-username>/my-devops-project.git'
+            }
+        }
+
+        stage('Build Docker Image') {
+            steps {
+                sh """
+                docker build -t ${DOCKER_IMAGE}:${BUILD_NUMBER} .
+                docker tag ${DOCKER_IMAGE}:${BUILD_NUMBER} ${DOCKER_IMAGE}:latest
+                """
+            }
+        }
+
+        stage('Login & Push Image') {
+            steps {
+                sh """
+                echo ${DOCKERHUB_CREDENTIALS_PSW} | docker login -u ${DOCKERHUB_CREDENTIALS_USR} --password-stdin
+                docker push ${DOCKER_IMAGE}:${BUILD_NUMBER}
+                docker push ${DOCKER_IMAGE}:latest
+                """
+            }
+        }
+
+        stage('Deploy to App Server') {
+            steps {
+                sshagent (credentials: ['user2.pem']) {
+                    sh """
+                    ssh -o StrictHostKeyChecking=no ${APP_SERVER_USER}@${APP_SERVER_HOST} '
+                      cd /opt/my-devops-project && \
+                      git pull || true && \
+                      docker compose pull && \
+                      docker compose up -d
+                    '
+                    """
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "Deployment successful!"
+        }
+        failure {
+            echo "Deployment failed!"
+        }
+    }
+}
